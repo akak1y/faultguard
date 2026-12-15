@@ -13,11 +13,12 @@ composables qui fonctionnent simplement. Né en production.
 ## ✨ Fonctionnalités
 
 - 🔁 `retry` avec backoff exponentiel / linéaire / fixe, jitter, prédicat `retryIf` et annulation
-- ⏱️ `timeout` qui annelle réellement le travail via `AbortController`
+- ⏱️ `timeout` qui annule réellement le travail via `AbortController`
 - 🔌 `circuitBreaker` (closed → open → half-open) pour cesser de solliciter un service en panne
 - 🧵 `pool` avec concurrence bornée et ordre des résultats préservé
 - 🚦 `semaphore` pour une limite manuelle sur une ressource fixe
 - 🧩 Prise en charge native d'`AbortController` dans tous les primitives
+- 🧱 `compose()` + `retryGuard` / `timeoutGuard` / `breakerGuard` pour construire un client renforcé
 - ⚡ Zéro dépendance runtime, < 5 KB, tree-shakeable
 - 🟦 Types TypeScript complets, ESM + CJS prêts à l'emploi
 - 🌐 Node ≥ 18, Deno, Bun, navigateurs et edge runtimes
@@ -57,6 +58,37 @@ const data = await retry(
 );
 ```
 
+## 🧱 Construis un client renforcé
+
+Empilez des guards autour d'une fonction de base. La base reçoit d'abord le signal
+d'annulation, et compose le propage à travers chaque couche, si bien qu'un délai ou
+une annulation externe annule réellement le `fetch` sous-jacent au lieu de
+l'orpheliner. L'ordre est de l'extérieur vers l'intérieur : le premier guard listé
+intercepte l'appel en premier.
+
+```ts
+import { compose, retryGuard, timeoutGuard, breakerGuard } from 'faultguard';
+
+// base MUST accept (signal, ...args) and forward signal to cancellable work
+const request = (signal: AbortSignal | undefined, url: string) =>
+    fetch(url, { signal }).then((r) => r.json());
+
+const api = compose(
+    request,
+    retryGuard({ retries: 3, backoff: 'exponential', jitter: true }), // outer
+    timeoutGuard(5_000), // per-attempt deadline
+    breakerGuard({ failureThreshold: 5, resetTimeout: 30_000 }), // inner
+);
+
+const ctrl = new AbortController();
+const data = await api(ctrl.signal, 'https://api.example.com/data');
+```
+
+Inversez l'ordre pour changer le sens. Placez `retryGuard` au-dessus de
+`timeoutGuard` pour donner à chaque réessai son propre délai, ou en dessous pour
+partager un délai global entre tous les réessais. À vous de voir ; le type reste
+identique dans les deux cas.
+
 ## 📚 Documentation
 
 - [Premiers pas](../getting-started.md)
@@ -75,7 +107,6 @@ npm run build    // build de production (ESM + CJS + dts)
 
 ## 🛣️ Feuille de route
 
-- `compose()` pour empiler les primitives en un seul wrapper réutilisable
 - Jitter décorrélé et stratégies de backoff personnalisées
 - `fallback` / `bulkhead` / limiteur de débit
 - Requêtes hedged (lance N tentatives, prend le premier succès)

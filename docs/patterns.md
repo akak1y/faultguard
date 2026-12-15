@@ -206,11 +206,73 @@ const data = await retry(
 
 ## 🧭 Choosing the right primitive
 
-| Situation                               | Use                      |
-| --------------------------------------- | ------------------------ |
-| Operation may fail transiently          | `retry`                  |
-| Operation may hang                      | `timeout`                |
-| Dependency is down, stop calling it     | `circuitBreaker`         |
-| Many independent items, cap parallelism | `pool`                   |
-| Fixed shared resource budget            | `semaphore`              |
-| Need all of the above together          | nest them (recipes 1, 3) |
+| Situation                               | Use                    |
+| --------------------------------------- | ---------------------- |
+| Operation may fail transiently          | `retry`                |
+| Operation may hang                      | `timeout`              |
+| Dependency is down, stop calling it     | `circuitBreaker`       |
+| Many independent items, cap parallelism | `pool`                 |
+| Fixed shared resource budget            | `semaphore`            |
+| Need all of the above together          | `compose()` (recipe 7) |
+
+---
+
+## 7. One hardened client with compose()
+
+Recipes 1 to 6 nest wrappers by hand. `compose()` does the same thing
+declaratively. Two conventions to remember: the base of a composed pipeline
+takes `signal` as its FIRST argument, and the first guard listed is the
+OUTERMOST layer.
+
+```ts
+import { compose, retryGuard, timeoutGuard, breakerGuard } from 'faultguard';
+
+const request = (signal: AbortSignal | undefined, url: string, init?: RequestInit) =>
+    fetch(url, { ...init, signal }).then((r) => r.json());
+
+// retry outside, timeout inside => each attempt has its own deadline
+export const api = compose(
+    request,
+    retryGuard({ retries: 4, delay: 300, backoff: 'exponential', jitter: true }),
+    timeoutGuard(5_000),
+);
+
+// use it anywhere; pass a signal to cancel the whole chain
+const ctrl = new AbortController();
+const user = await api(ctrl.signal, 'https://api.example.com/users/1');
+```
+
+Swap the order to change the semantics:
+
+```ts
+// ONE global deadline shared across all retries (timeout outermost)
+const apiGlobalDeadline = compose(
+    request,
+    timeoutGuard(10_000),
+    retryGuard({ retries: 4, delay: 300, backoff: 'exponential' }),
+);
+
+// breaker outside retry => the breaker counts an exhausted retry chain as
+// a single failure, opening only after N full chains fail
+const apiBreakerTop = compose(
+    request,
+    breakerGuard({ failureThreshold: 3, resetTimeout: 20_000 }),
+    retryGuard({ retries: 2, delay: 200 }),
+);
+```
+
+`pool` and `semaphore` are intentionally not guards. They shape a batch or a
+resource budget, not a single call, so they stay standalone. Combine them by
+hand: wrap the per-item worker in `compose()` and feed it to `pool`.
+
+```ts
+import { pool, compose, retryGuard, timeoutGuard } from 'faultguard';
+
+const fetchOne = compose(
+    (signal: AbortSignal | undefined, url: string) => fetch(url, { signal }).then((r) => r.text()),
+    retryGuard({ retries: 2, delay: 100 }),
+    timeoutGuard(3_000),
+);
+
+const pages = await pool(urls, (url) => fetchOne(undefined, url), { concurrency: 8 });
+```

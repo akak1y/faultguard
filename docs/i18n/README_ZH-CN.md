@@ -17,6 +17,7 @@
 - 🧵 `pool`：受限并发，结果保持原始顺序
 - 🚦 `semaphore`：对固定资源的手动限额
 - 🧩 所有原语原生支持 `AbortController`
+- 🧱 `compose()` + `retryGuard` / `timeoutGuard` / `breakerGuard`：组装成一个加固客户端
 - ⚡ 零运行时依赖，< 5 KB，tree-shakeable
 - 🟦 完整 TypeScript 类型，开箱支持 ESM + CJS
 - 🌐 Node ≥ 18、Deno、Bun、浏览器与 edge 运行时
@@ -56,6 +57,33 @@ const data = await retry(
 );
 ```
 
+## 🧱 组装加固客户端
+
+围绕基础函数组合守卫。基础函数首先接收取消信号，compose 会将其贯穿每一层，
+因此超时或外部取消会真正中止底层的 `fetch`，而不是让其孤立运行。顺序为由外向内：
+列在首位的守卫最先拦截调用。
+
+```ts
+import { compose, retryGuard, timeoutGuard, breakerGuard } from 'faultguard';
+
+// base MUST accept (signal, ...args) and forward signal to cancellable work
+const request = (signal: AbortSignal | undefined, url: string) =>
+    fetch(url, { signal }).then((r) => r.json());
+
+const api = compose(
+    request,
+    retryGuard({ retries: 3, backoff: 'exponential', jitter: true }), // outer
+    timeoutGuard(5_000), // per-attempt deadline
+    breakerGuard({ failureThreshold: 5, resetTimeout: 30_000 }), // inner
+);
+
+const ctrl = new AbortController();
+const data = await api(ctrl.signal, 'https://api.example.com/data');
+```
+
+调整顺序即可改变语义。把 `retryGuard` 放在 `timeoutGuard` 之上，让每次重试拥有
+独立超时；放在之下，则所有重试共享一个全局超时。由你决定，两种写法的类型相同。
+
 ## 📚 文档
 
 - [入门指南](../getting-started.md)
@@ -74,7 +102,6 @@ npm run build    # 生产构建（ESM + CJS + dts）
 
 ## 🛣️ 路线图
 
-- `compose()`：将原语叠加为单一可复用包装器
 - Decorrelated jitter 与自定义退避策略
 - `fallback` / `bulkhead` / 限流器
 - 对冲请求（并发 N 次尝试，取最先成功者）

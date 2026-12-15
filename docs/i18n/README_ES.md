@@ -18,6 +18,7 @@ componibles que simplemente funcionan. Nacido en producción.
 - 🧵 `pool` con concurrencia limitada y resultados en orden
 - 🚦 `semaphore` para límites manuales sobre un recurso fijo
 - 🧩 Soporte nativo de `AbortController` en todos los primitivos
+- 🧱 `compose()` + `retryGuard` / `timeoutGuard` / `breakerGuard` para construir un cliente reforzado
 - ⚡ Cero dependencias en runtime, < 5 KB, tree-shakeable
 - 🟦 Tipos completos de TypeScript, ESM + CJS listos para usar
 - 🌐 Node ≥ 18, Deno, Bun, navegadores y edge runtimes
@@ -57,6 +58,36 @@ const data = await retry(
 );
 ```
 
+## 🧱 Construye un cliente reforzado
+
+Apila guards alrededor de una función base. La base recibe la señal de anulación
+primero, y compose la atraviesa por cada capa, de modo que un plazo o una anulación
+externa realmente cancela el `fetch` subyacente en lugar de dejarlo huérfano. El
+orden es de fuera hacia dentro: el primer guard listado intercepta la llamada primero.
+
+```ts
+import { compose, retryGuard, timeoutGuard, breakerGuard } from 'faultguard';
+
+// base MUST accept (signal, ...args) and forward signal to cancellable work
+const request = (signal: AbortSignal | undefined, url: string) =>
+    fetch(url, { signal }).then((r) => r.json());
+
+const api = compose(
+    request,
+    retryGuard({ retries: 3, backoff: 'exponential', jitter: true }), // outer
+    timeoutGuard(5_000), // per-attempt deadline
+    breakerGuard({ failureThreshold: 5, resetTimeout: 30_000 }), // inner
+);
+
+const ctrl = new AbortController();
+const data = await api(ctrl.signal, 'https://api.example.com/data');
+```
+
+Cambia el orden para cambiar el significado. Pon `retryGuard` por encima de
+`timeoutGuard` para dar a cada reintento su propio plazo, o por debajo para
+compartir un plazo global entre todos los reintentos. Tú decides; el tipo no
+cambia en ambos casos.
+
 ## 📚 Documentación
 
 - [Primeros pasos](../getting-started.md)
@@ -75,7 +106,6 @@ npm run build    // build de producción (ESM + CJS + dts)
 
 ## 🛣️ Hoja de ruta
 
-- `compose()` para apilar primitivos en un único wrapper reutilizable
 - Jitter decorrelacionado y estrategias de backoff personalizadas
 - `fallback` / `bulkhead` / limitador de tasa
 - Peticiones hedged (corre N intentos, toma el primer éxito)

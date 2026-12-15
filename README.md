@@ -24,6 +24,7 @@ Born from production pain.
 - 🧵 `pool` with bounded concurrency and order-preserving results
 - 🚦 `semaphore` for manual, fixed-size resource limits
 - 🧩 AbortController-native across every primitive
+- 🧱 `compose()` + `retryGuard` / `timeoutGuard` / `breakerGuard` to build one hardened client
 - ⚡ Zero runtime dependencies, < 5 KB, tree-shakeable
 - 🟦 Full TypeScript types, ESM + CJS out of the box
 - 🌐 Node ≥ 18, Deno, Bun, browsers and edge runtimes
@@ -63,6 +64,35 @@ const data = await retry(
 );
 ```
 
+## 🧱 Compose a hardened client
+
+Stack guards around a base function. The base takes the abort signal first,
+and compose threads it through every layer, so a deadline or an external
+abort really cancels the underlying `fetch` instead of orphaning it. Order is
+outside-in: the first guard listed intercepts the call first.
+
+```ts
+import { compose, retryGuard, timeoutGuard, breakerGuard } from 'faultguard';
+
+// base MUST accept (signal, ...args) and forward signal to cancellable work
+const request = (signal: AbortSignal | undefined, url: string) =>
+    fetch(url, { signal }).then((r) => r.json());
+
+const api = compose(
+    request,
+    retryGuard({ retries: 3, backoff: 'exponential', jitter: true }), // outer
+    timeoutGuard(5_000), // per-attempt deadline
+    breakerGuard({ failureThreshold: 5, resetTimeout: 30_000 }), // inner
+);
+
+const ctrl = new AbortController();
+const data = await api(ctrl.signal, 'https://api.example.com/data');
+```
+
+Swap the order to change the meaning. Put `retryGuard` above `timeoutGuard`
+to give every retry its own deadline, or below it to share one global deadline
+across all retries. Your call, the type stays the same either way.
+
 ## 📚 Docs
 
 - [Getting Started](docs/getting-started.md)
@@ -81,7 +111,6 @@ npm run build    # production build (ESM + CJS + dts)
 
 ## 🛣️ Roadmap
 
-- `compose()` to stack primitives into a single reusable wrapper
 - Decorrelated jitter and custom backoff strategies
 - `fallback` / `bulkhead` / rate limiter
 - Hedged requests (race N attempts, take the first success)

@@ -18,6 +18,7 @@
 - 🧵 `pool` с ограниченной конкурентностью и сохранением порядка результатов
 - 🚦 `semaphore` для ручного лимита на фиксированный ресурс
 - 🧩 Поддержка `AbortController` во всех примитивах
+- 🧱 `compose()` + `retryGuard` / `timeoutGuard` / `breakerGuard`: собрать один закалённый клиент
 - ⚡ Ноль runtime-зависимостей, < 5 КБ, tree-shakeable
 - 🟦 Полные типы TypeScript, ESM + CJS из коробки
 - 🌐 Node ≥ 18, Deno, Bun, браузеры и edge-рантаймы
@@ -57,6 +58,35 @@ const data = await retry(
 );
 ```
 
+## 🧱 Собери закалённый клиент
+
+Собирай гарды вокруг базовой функции. База принимает сигнал отмены первым
+аргументом, и compose пропускает его сквозь каждый слой, поэтому дедлайн или
+внешняя отмена реально отменяют нижележащий `fetch`, а не бросают его висеть.
+Порядок - снаружи внутрь: первый перечисленный гард перехватывает вызов первым.
+
+```ts
+import { compose, retryGuard, timeoutGuard, breakerGuard } from 'faultguard';
+
+// base MUST accept (signal, ...args) and forward signal to cancellable work
+const request = (signal: AbortSignal | undefined, url: string) =>
+    fetch(url, { signal }).then((r) => r.json());
+
+const api = compose(
+    request,
+    retryGuard({ retries: 3, backoff: 'exponential', jitter: true }), // outer
+    timeoutGuard(5_000), // per-attempt deadline
+    breakerGuard({ failureThreshold: 5, resetTimeout: 30_000 }), // inner
+);
+
+const ctrl = new AbortController();
+const data = await api(ctrl.signal, 'https://api.example.com/data');
+```
+
+Меняй порядок, чтобы менять смысл. Поставь `retryGuard` выше `timeoutGuard`,
+чтобы каждая попытка имела свой дедлайн, или ниже - чтобы один общий дедлайн
+действовал на все ретраи. Решать тебе, тип не меняется в обоих случаях.
+
 ## 📚 Документация
 
 - [Начало работы](../getting-started.md)
@@ -75,7 +105,6 @@ npm run build    # продакшн-сборка (ESM + CJS + dts)
 
 ## 🛣️ Дорожная карта
 
-- `compose()` для сборки примитивов в один переиспользуемый слой
 - Decorrelated jitter и кастомные стратегии backoff
 - `fallback` / `bulkhead` / rate limiter
 - Геджированные запросы (гонка N попыток, берётся первый успех)

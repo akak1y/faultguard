@@ -17,6 +17,7 @@
 - 🧵 `pool`：並行数を制限しつつ結果の順序を保持
 - 🚦 `semaphore`：固定リソースに対する手動の上限管理
 - 🧩 すべてのプリミティブで `AbortController` をネイティブサポート
+- 🧱 `compose()` + `retryGuard` / `timeoutGuard` / `breakerGuard` で一つの堅牢クライアントを構築
 - ⚡ ランタイム依存ゼロ、< 5 KB、tree-shakeable
 - 🟦 完全な TypeScript 型、ESM + CJS を標準サポート
 - 🌐 Node ≥ 18、Deno、Bun、ブラウザ、エッジランタイム
@@ -56,6 +57,35 @@ const data = await retry(
 );
 ```
 
+## 🧱 堅牢クライアントを構築
+
+ベース関数の周りにガードを重ねます。ベースは最初に取り消しシグナルを受け取り、
+compose はそれを各層へ通すため、期限や外部の取り消しが実際の基盤となる `fetch`
+を取り消し、放置しません。順序は外側から内側で、最初に列挙したガードが最初に
+呼び出しを横取りします。
+
+```ts
+import { compose, retryGuard, timeoutGuard, breakerGuard } from 'faultguard';
+
+// base MUST accept (signal, ...args) and forward signal to cancellable work
+const request = (signal: AbortSignal | undefined, url: string) =>
+    fetch(url, { signal }).then((r) => r.json());
+
+const api = compose(
+    request,
+    retryGuard({ retries: 3, backoff: 'exponential', jitter: true }), // outer
+    timeoutGuard(5_000), // per-attempt deadline
+    breakerGuard({ failureThreshold: 5, resetTimeout: 30_000 }), // inner
+);
+
+const ctrl = new AbortController();
+const data = await api(ctrl.signal, 'https://api.example.com/data');
+```
+
+順序を入れ替えると意味も変わります。`retryGuard` を `timeoutGuard` の上に置けば
+各リトライに個別の期限が、下に置けば全リトライで単一のグローバル期限を共有します。
+どちらでも型は変わりません。
+
 ## 📚 ドキュメント
 
 - [はじめに](../getting-started.md)
@@ -74,7 +104,6 @@ npm run build    // 本番ビルド（ESM + CJS + dts）
 
 ## 🛣️ ロードマップ
 
-- `compose()`：プリミティブを重ねて単一の再利用可能なラッパーにする
 - 非相関ジッターとカスタムバックオフ戦略
 - `fallback` / `bulkhead` / レートリミッタ
 - ヘッジリクエスト（N 試行を競わせ、最初の成功を採用）

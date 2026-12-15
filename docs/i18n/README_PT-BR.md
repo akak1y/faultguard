@@ -18,6 +18,7 @@ simplesmente funcionam. Nasceu em produção.
 - 🧵 `pool` com concorrência limitada e ordem dos resultados preservada
 - 🚦 `semaphore` para limite manual sobre um recurso fixo
 - 🧩 Suporte nativo a `AbortController` em todos os primitivos
+- 🧱 `compose()` + `retryGuard` / `timeoutGuard` / `breakerGuard` para montar um cliente reforçado
 - ⚡ Zero dependências de runtime, < 5 KB, tree-shakeable
 - 🟦 Tipos completos de TypeScript, ESM + CJS prontos
 - 🌐 Node ≥ 18, Deno, Bun, navegadores e edge runtimes
@@ -57,6 +58,36 @@ const data = await retry(
 );
 ```
 
+## 🧱 Monte um cliente reforçado
+
+Empilhe guards em torno de uma função base. A base recebe o sinal de cancelamento
+primeiro, e o compose o atravessa por cada camada, de forma que um prazo ou um
+cancelamento externo realmente cancela o `fetch` subjacente em vez de deixá-lo
+órfão. A ordem é de fora para dentro: o primeiro guard listado intercepta a
+chamada primeiro.
+
+```ts
+import { compose, retryGuard, timeoutGuard, breakerGuard } from 'faultguard';
+
+// base MUST accept (signal, ...args) and forward signal to cancellable work
+const request = (signal: AbortSignal | undefined, url: string) =>
+    fetch(url, { signal }).then((r) => r.json());
+
+const api = compose(
+    request,
+    retryGuard({ retries: 3, backoff: 'exponential', jitter: true }), // outer
+    timeoutGuard(5_000), // per-attempt deadline
+    breakerGuard({ failureThreshold: 5, resetTimeout: 30_000 }), // inner
+);
+
+const ctrl = new AbortController();
+const data = await api(ctrl.signal, 'https://api.example.com/data');
+```
+
+Troque a ordem para trocar o significado. Coloque `retryGuard` acima de
+`timeoutGuard` para dar a cada retry seu próprio prazo, ou abaixo para compartilhar
+um prazo global entre todos os retries. Você decide; o tipo não muda nos dois casos.
+
 ## 📚 Documentação
 
 - [Primeiros passos](../getting-started.md)
@@ -75,7 +106,6 @@ npm run build    // build de produção (ESM + CJS + dts)
 
 ## 🛣️ Roadmap
 
-- `compose()` para empilhar primitivos num único wrapper reutilizável
 - Jitter decorrelacionado e estratégias de backoff customizadas
 - `fallback` / `bulkhead` / limitador de taxa
 - Requisições hedged (dispara N tentativas, pega o primeiro sucesso)

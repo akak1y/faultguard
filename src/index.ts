@@ -22,3 +22,6 @@ export { TimeoutError } from './errors';
 
 export { createAbortError, isAbortError } from './types';
 export type { MaybeAsync } from './types';
+
+export { compose, retryGuard, timeoutGuard, breakerGuard } from './compose';
+export type { ComposedFn, Guard } from './compose';
